@@ -1,9 +1,31 @@
 from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from aurora_cli.core import conversation
 from aurora_cli.core.providers import StreamChunk
+
+
+def test_parallel_saves_cannot_overwrite_the_same_revision(tmp_path):
+    first = conversation.Conversation.open(root=tmp_path)
+    second = conversation.Conversation.open(root=tmp_path)
+    first.append({'role': 'user', 'content': 'first draft'})
+    second.append({'role': 'user', 'content': 'second draft'})
+
+    def save(history):
+        try:
+            history.save()
+        except RuntimeError as error:
+            assert 'archive non écrasée' in str(error)
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(save, [first, second])) == [False, True]
+    archive = conversation.Conversation.open(root=tmp_path)
+    assert len(archive) == 1
+    assert archive[0]['content'] in {'first draft', 'second draft'}
 
 
 def runtime(events):

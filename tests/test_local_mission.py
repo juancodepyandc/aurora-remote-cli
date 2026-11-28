@@ -14,6 +14,47 @@ def plan(mission):
     mission.tool('set_plan', {'steps':['Write and inspect the output'], 'criteria':['Exact bytes']})
 
 
+def test_cli_passes_input_after_auto_fallback(tmp_path, monkeypatch):
+    from aurora_cli import local_mission, routing
+
+    reference = tmp_path / 'input.txt'
+    reference.write_text('source', encoding='utf-8')
+    monkeypatch.setattr(config, 'is_configured', lambda: True)
+    monkeypatch.setattr(routing, 'remote_readiness', lambda: (False, 'hors ligne'))
+    observed = {}
+
+    def execute(request, **kwargs):
+        observed.update(kwargs)
+        return {'result': request}
+
+    monkeypatch.setattr(local_mission, 'execute_local', execute)
+    result = CliRunner().invoke(cli.main, [
+        'mission', 'inspect input', '--host', 'auto', '--workspace', str(tmp_path), '--input', str(reference),
+    ])
+    assert result.exit_code == 0, result.output
+    assert observed['input_files'] == (reference,)
+
+
+def test_local_input_hash_is_retained_and_changed_input_blocks_resume(tmp_path):
+    reference = tmp_path / 'input.txt'
+    reference.write_bytes(b'original')
+    mission = LocalMission('inspect input', tmp_path, input_files=[reference])
+    try:
+        assert mission.state['inputs'] == [{
+            'path': 'input.txt', 'size': 8, 'sha256': hashlib.sha256(b'original').hexdigest(),
+        }]
+        mission_id = mission.id
+    finally:
+        mission.close()
+    reference.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='Référence de mission modifiée'):
+        LocalMission('', tmp_path, resume_id=mission_id)
+    protected = tmp_path / '.env'
+    protected.touch()
+    with pytest.raises(ValueError, match='secrets'):
+        LocalMission('inspect input', tmp_path, input_files=[protected])
+
+
 def test_real_write_read_verify_and_durable_resume_without_rewriting(tmp_path):
     mission = LocalMission('Deliver exact bytes', tmp_path, 'STANDARD')
     plan(mission)

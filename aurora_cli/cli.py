@@ -345,7 +345,8 @@ def status():
 @main.command()
 @click.option("--remote", is_flag=True, help="Vérifier aussi la disponibilité réelle des missions du bridge.")
 @click.option("--json", "as_json", is_flag=True, help="Émettre un diagnostic JSON exploitable.")
-def doctor(remote, as_json):
+@click.option("--share", is_flag=True, help="Exporter un diagnostic expurgé, partageable et versionné.")
+def doctor(remote, as_json, share):
     """Check the terminal, the configuration and the local runtimes."""
     from aurora_cli.core.discovery import scan
     from aurora_cli.renderer import native_binary
@@ -381,7 +382,22 @@ def doctor(remote, as_json):
                            "detail": remote_data.get("error", "Diagnostic distant incomplet")})
     ready = (bool(remote_data.get("ready", remote_data.get("ok", False)))
              if remote else True)
-    if as_json:
+    if share:
+        from aurora_cli import __version__
+
+        click.echo(json.dumps({
+            "schema": "jobia.diagnostic.v1",
+            "version": __version__,
+            "platform": platform.system(),
+            "python": platform.python_version(),
+            "terminal": {"interactive": caps.is_tty, "unicode": caps.unicode,
+                         "columns": caps.width, "rows": caps.height},
+            "renderer_available": bool(native),
+            "configuration_present": path.exists(),
+            "remote_checked": remote,
+            "remote_ready": ready if remote else None,
+        }, ensure_ascii=False))
+    elif as_json:
         diagnostic = {"ok": ready, "scope": "remote" if remote else "local", "checks": checks}
         if remote_data is not None:
             diagnostic.update({key: remote_data[key] for key in (
@@ -423,7 +439,7 @@ def permissions(level):
               help='Dossier client : exécution locale ou réception des résultats distants.')
 @click.option('--resume-local', default='', help='Reprendre la même mission locale depuis son checkpoint.')
 @click.option('--input', 'input_files', type=click.Path(exists=True, dir_okay=False, path_type=Path), multiple=True,
-              help='Transférer réellement une référence client avant une mission distante (maximum 20 Mo par fichier).')
+              help='Joindre une référence (dans le workspace en local, transférée au bridge à distance).')
 @click.option("--server-workspace", default=None, help="Working directory on the bridge host.")
 @click.option("--permissions", type=click.Choice(config.PERMISSION_LEVELS, case_sensitive=False),
               default=None, help="Permissions for this mission; otherwise use the saved setting.")
@@ -448,7 +464,8 @@ def mission(request, model, server_workspace, permissions, context_tokens, host,
     if not remote:
         from .local_mission import execute_local
         try:
-            state = execute_local(request, workspace=workspace, model=model,
+            references = {'input_files': tuple(path.resolve() for path in input_files)} if input_files else {}
+            state = execute_local(request, workspace=workspace, model=model, **references,
                                   permissions=permissions or config.get('default_permissions','SAFE'),
                                   resume_id=resume_local, context_tokens=context_tokens or 8192)
             display.success(state['result'])

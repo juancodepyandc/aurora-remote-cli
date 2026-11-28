@@ -80,7 +80,7 @@ def test_connect_command_reaches_registration_and_reports_failures(monkeypatch, 
     register = Mock(return_value=response)
     monkeypatch.setattr(connect, "_register", register)
     save = Mock()
-    monkeypatch.setattr(config, "set_key", save)
+    monkeypatch.setattr(config, "set_keys", save)
     result = CliRunner().invoke(cli.main, ["connect", "--server", "https://bridge.test",
                                            "--api-key", "fixture-key"])
     assert result.exit_code == expected_exit, result.output
@@ -89,7 +89,7 @@ def test_connect_command_reaches_registration_and_reports_failures(monkeypatch, 
     if expected_exit:
         save.assert_not_called()
     else:
-        assert save.call_args_list[0].args == ("server_url", "https://bridge.test")
+        save.assert_called_once_with(server_url="https://bridge.test", api_key="fixture-key")
 
 
 @pytest.mark.parametrize("command", [["agents", "list"], ["agents", "disable", "reviewer"], ["mcp", "list"], ["skills", "list"]])

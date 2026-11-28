@@ -86,3 +86,17 @@ def test_chat_exits_nonzero_without_a_local_model(run, isolated_config):
     """A script must be able to branch on 'no local model available'."""
     result = run("chat")
     assert result.exit_code != 0
+
+
+def test_shareable_doctor_omits_configuration_paths_and_credentials(monkeypatch, tmp_path):
+    private_path = tmp_path / 'private-account'
+    monkeypatch.setenv('JOBIA_CONFIG_DIR', str(private_path))
+    monkeypatch.setenv('JOBIA_API_KEY', 'diagnostic-test-secret')
+    result = CliRunner().invoke(main, ['doctor', '--share'])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report['schema'] == 'jobia.diagnostic.v1'
+    assert report['remote_checked'] is False
+    assert report['remote_ready'] is None
+    assert 'private-account' not in result.output
+    assert 'diagnostic-test-secret' not in result.output

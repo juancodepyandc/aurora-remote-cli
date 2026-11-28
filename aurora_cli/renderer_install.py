@@ -75,8 +75,12 @@ def install_native(*, client=None, destination=None, target=None, verify=probe):
     if destination.is_file() and receipt.is_file():
         expected = receipt.read_text(encoding='ascii').strip()
         if re.fullmatch('[0-9a-f]{64}',expected) and hashlib.sha256(destination.read_bytes()).hexdigest()==expected:
-            verify(destination)
-            return destination
+            try:
+                verify(destination)
+            except RuntimeError:
+                pass  # Keep the old binary until a verified replacement is ready.
+            else:
+                return destination
     if client is None:
         with httpx.Client(timeout=30,follow_redirects=True,headers={'User-Agent':f'jobia/{__version__}'}) as session:
             return install_native(client=session,destination=destination,target=target,verify=verify)

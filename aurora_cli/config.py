@@ -19,6 +19,7 @@ from typing import Any
 
 from aurora_cli import brand
 from aurora_cli.core import locations
+from aurora_cli.core.file_lock import exclusive_file_lock
 
 
 def _config_file() -> Path:
@@ -147,9 +148,15 @@ def _env_override(key: str) -> Any:
 
 
 def set_key(key: str, value: Any) -> None:
-    cfg = load()
-    cfg[key] = value
-    save(cfg)
+    set_keys(**{key: value})
+
+
+def set_keys(**values: Any) -> None:
+    ensure_dirs()
+    with exclusive_file_lock(_config_file().with_suffix('.lock')):
+        cfg = load()
+        cfg.update(values)
+        save(cfg)
 
 
 #: Keys whose value must never be printed by ``config`` or ``status``.

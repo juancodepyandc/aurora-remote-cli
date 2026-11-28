@@ -12,6 +12,7 @@ import re
 import uuid
 
 from . import locations
+from .file_lock import exclusive_file_lock
 
 
 SYSTEM = """Follow the user's current task while retaining their constraints and prior decisions.
@@ -88,6 +89,10 @@ class Conversation(list):
 
     def save(self):
         path = self.root / f'{self.session_id}.json'
+        with exclusive_file_lock(path.with_suffix('.lock')):
+            self._save_revision(path)
+
+    def _save_revision(self, path):
         if self.revision and not path.exists():
             raise RuntimeError('Conversation effacée dans un autre terminal ; ouvre une nouvelle conversation.')
         if path.exists():

@@ -38,6 +38,17 @@ def test_verified_release_installs_atomically_and_can_be_reused_offline(tmp_path
         assert native.install_native(client=offline,destination=target,target='aarch64-apple-darwin',verify=verify)==target
 
 
+def test_older_cached_renderer_can_be_replaced_after_verification(tmp_path):
+    target = tmp_path / 'aurora-native'
+    target.write_bytes(b'old version')
+    target.with_suffix('.sha256').write_text(hashlib.sha256(b'old version').hexdigest() + '\n')
+    verify = Mock(side_effect=[RuntimeError('old protocol'), None])
+    with client() as download:
+        assert native.install_native(client=download, destination=target, target='aarch64-apple-darwin', verify=verify) == target
+    assert target.read_bytes() == b'binary fixture'
+    assert verify.call_count == 2
+
+
 @pytest.mark.parametrize('failure',['hash','version','http','size'])
 def test_failed_update_preserves_existing_binary(tmp_path,monkeypatch,failure):
     target=tmp_path/'aurora-native';target.write_bytes(b'existing version')

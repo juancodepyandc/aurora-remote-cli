@@ -2,6 +2,7 @@ import unittest
 import tempfile
 import hashlib
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from aurora_cli.transfers import _digest, receive_file
 
 class TestAuroraTransfers(unittest.TestCase):
@@ -45,6 +46,21 @@ class TestAuroraTransfers(unittest.TestCase):
         target = receive_file(event, client=None, workspace=self.workspace)
         self.assertTrue(target.is_file())
         self.assertEqual(target.read_bytes(), content)
+
+    def test_concurrent_receivers_reuse_verified_bytes(self):
+        import base64
+
+        content = b"reusable delivery"
+        event = {
+            "filename": "output/shared.txt",
+            "data": base64.b64encode(content).decode("ascii"),
+            "size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            received = list(workers.map(lambda _: receive_file(event, None, self.workspace), range(8)))
+        assert len(set(received)) == 1
+        assert received[0].read_bytes() == content
 
 if __name__ == "__main__":
     unittest.main()

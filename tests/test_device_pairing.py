@@ -26,6 +26,6 @@ def test_connect_without_key_uses_approval_not_manual_key(monkeypatch):
     monkeypatch.setattr(config,'get',lambda *a: '')
     monkeypatch.setattr(device_pairing,'pair_device',lambda url:'aurora_device:'+'x'*64)
     monkeypatch.setattr(connect,'_register',lambda *a:httpx.Response(200,json={'ok':True},request=httpx.Request('POST','https://aurora.test/api/cli/register')))
-    monkeypatch.setattr(config,'set_key',lambda *a:saved.append(a))
+    monkeypatch.setattr(config,'set_keys',lambda **values:saved.append(values))
     assert connect.connect(server='https://aurora.test',then_interactive=False)
-    assert saved==[('server_url','https://aurora.test'),('api_key','aurora_device:'+'x'*64)]
+    assert saved==[{'server_url':'https://aurora.test','api_key':'aurora_device:'+'x'*64}]

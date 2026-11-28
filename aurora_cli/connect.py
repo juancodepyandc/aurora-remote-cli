@@ -132,8 +132,7 @@ def connect(server: str = "", api_key: str = "", *, then_interactive: bool = Tru
             display.error("Le pont a refusé l'enregistrement de cet appareil.")
             return False
 
-        config.set_key("server_url", url)
-        config.set_key("api_key", key)
+        config.set_keys(server_url=url, api_key=key)
         display.success(f"Connexion établie : {target_label(url)}")
         display.kv('Aller-retour enregistrement', f'{(time.monotonic()-started)*1000:.0f} ms')
 

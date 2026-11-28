@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import httpx
 
 from aurora_cli import brand
+from aurora_cli.core.file_lock import exclusive_file_lock
 
 
 def _digest(path: Path) -> str:
@@ -34,6 +35,14 @@ def receive_file(event: dict, client, workspace: str | Path = "") -> Path:
     if target.is_symlink() or not target.resolve().is_relative_to(root):
         raise ValueError("Transfer path escapes the workspace")
     target.parent.mkdir(parents=True, exist_ok=True)
+    lock_id = hashlib.sha256(os.path.normcase(target.name).encode()).hexdigest()
+    with exclusive_file_lock(target.parent / f".{brand.APP_SLUG}-download-{lock_id}.lock"):
+        if target.is_symlink() or not target.resolve().is_relative_to(root):
+            raise ValueError("Transfer path escapes the workspace")
+        return _receive_file(event, client, target, filename)
+
+
+def _receive_file(event, client, target, filename):
     checksum = event.get("sha256", "")
     size = event.get("size")
     remote = event.get("url")

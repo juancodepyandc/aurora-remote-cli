@@ -241,7 +241,7 @@ class LocalMission:
     }
     ALL_TOOLS = READ_ONLY_TOOLS | EFFECT_TOOLS
 
-    def __init__(self, request, workspace, permissions='SAFE', *, resume_id=''):
+    def __init__(self, request, workspace, permissions='SAFE', *, resume_id='', input_files=()):
         if permissions not in {'SAFE', 'STANDARD', 'AUTONOMOUS', 'FULL'}:
             raise ValueError('Niveau de permission inconnu')
         self.root = Path(workspace).expanduser().resolve(strict=True)
@@ -264,11 +264,16 @@ class LocalMission:
                 import fcntl
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if resume_id:
+                if input_files:
+                    raise ValueError('La reprise conserve les références originales')
                 self.state = json.loads(self.path.read_text(encoding='utf-8'))
                 if self.state['workspace'] != str(self.root):
                     raise ValueError('La reprise exige le workspace original')
                 if request and request != self.state['request']:
                     raise ValueError('La reprise conserve la demande originale')
+                for entry in self.state.get('inputs', ()):
+                    if self._input_reference(entry['path']) != entry:
+                        raise ValueError('Référence de mission modifiée : ' + entry['path'])
                 # A resume may reduce permissions, never silently increase them.
                 levels = ['SAFE', 'STANDARD', 'AUTONOMOUS', 'FULL']
                 self.state['permissions'] = levels[min(levels.index(permissions), levels.index(self.state['permissions']))]
@@ -276,6 +281,8 @@ class LocalMission:
                 self.state = dict(id=self.id, request=request, workspace=str(self.root), permissions=permissions,
                                   status='planning', plan=[], criteria=[], evidence=[], verified={}, files={},
                                   pending_action=None, result='')
+                if input_files:
+                    self.state['inputs'] = [self._input_reference(path) for path in input_files]
                 self.save()
         except BaseException:
             self.lock.close()
@@ -301,6 +308,18 @@ class LocalMission:
         if resolved.name == '.env' or resolved.name.startswith('.env.'):
             raise ValueError('Fichier de secrets protégé')
         return resolved
+
+    def _input_reference(self, raw):
+        path = self.target(str(raw))
+        if not path.is_file():
+            raise ValueError('Référence de mission illisible : ' + str(raw))
+        digest = hashlib.sha256()
+        size = 0
+        with path.open('rb') as stream:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+        return {'path': path.relative_to(self.root).as_posix(), 'sha256': digest.hexdigest(), 'size': size}
 
     def _discover_local_skills(self) -> list[dict]:
         bases = [
@@ -1045,6 +1064,7 @@ Accept ONE plan with criteria before writing or running. Never replace an accept
 Each criterion needs successful verify_json_evidence, verify_file, run_python, run_command, call_mcp_tool, test_hypothesis, or fetch_url evidence.
 Writes/runs invalidate old verification; verify again after the last change.
 Paths are on THIS client, confined to the actual workspace. Discover files before guessing names.
+When the mission includes inputs, use their actual workspace paths for evidence and keep the source files intact.
 SAFE permits reads only. Do not announce unexecuted work as done. Repeated identical observations do not advance the task.'''
         last_call = None
         repeats = 0
@@ -1204,7 +1224,7 @@ SAFE permits reads only. Do not announce unexecuted work as done. Repeated ident
 
 
 def execute_local(request, *, workspace=None, model='', permissions='SAFE', resume_id='',
-                  context_tokens=8192, runtime=None, progress=None, observer=None):
+                  context_tokens=8192, runtime=None, progress=None, observer=None, input_files=()):
     from . import display
     if runtime is None:
         from .core.router import Router
@@ -1218,7 +1238,8 @@ def execute_local(request, *, workspace=None, model='', permissions='SAFE', resu
         runtime = route.runtime
     if not model:
         raise RuntimeError('Aucun modèle local disponible dans le budget mémoire')
-    mission = LocalMission(request, workspace or Path.cwd(), permissions, resume_id=resume_id)
+    mission = LocalMission(request, workspace or Path.cwd(), permissions, resume_id=resume_id,
+                           input_files=input_files)
     display.info('Mission locale '+mission.id+' · '+model)
     display.hint('Checkpoint : '+str(mission.path))
     try:
