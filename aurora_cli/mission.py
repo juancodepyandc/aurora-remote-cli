@@ -214,7 +214,7 @@ def run_mission(client: Bridge, request: str, workspace: str = "", permissions: 
                     live_spinner = None
                 _separate_from_tokens()
                 root = Path(workspace or os.getcwd()).resolve()
-                out_path = receive_file(event, client, root)
+                out_path = receive_file(event, client, root, mission_id=mission_id)
                 display.success(f"Fichier reçu et vérifié : {out_path}")
 
             elif etype == "remote_command":

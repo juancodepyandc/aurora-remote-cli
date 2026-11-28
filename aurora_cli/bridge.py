@@ -130,6 +130,10 @@ class Bridge:
                 return self._mission_hosts[mid].rstrip('/') + path
         return path
 
+    def mission_host(self, mission_id: str) -> str:
+        """Return the origin for this mission, even after metadata refresh."""
+        return self._mission_hosts.get(mission_id, self.server_url)
+
     def _get_once(self, path: str, **kwargs: Any) -> dict:
         try:
             r = self._client.get(self._mission_path(path), **kwargs)
@@ -528,7 +532,7 @@ class Bridge:
         return self.post("/api/cli/mission/start", payload)
 
     def mission_stream(self, mission_id: str, last_event_id: int = 0) -> Generator[dict, None, None]:
-        host = (urlsplit(self.server_url).hostname or '').lower()
+        host = (urlsplit(self.mission_host(mission_id)).hostname or '').lower()
         if host.endswith('.trycloudflare.com'):
             yield from self.mission_poll(mission_id, last_event_id)
             return

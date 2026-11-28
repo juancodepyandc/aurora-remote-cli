@@ -1,8 +1,11 @@
 """Finite mission replay for Quick Tunnels; HTTP responses are fixtures."""
+import hashlib
+
 import httpx
 import pytest
 
 from aurora_cli.bridge import Bridge
+from aurora_cli.transfers import receive_file
 
 
 def client(handler, url='https://example.trycloudflare.com'):
@@ -27,6 +30,40 @@ def test_quick_tunnel_uses_get_polling_with_cursor_and_never_reposts():
         bridge.close()
     assert all(r.method == 'GET' and r.url.path.endswith('/events') for r in requests)
     assert [r.headers['Last-Event-ID'] for r in requests] == ['0','1']
+
+
+def test_accepted_mission_reads_and_artifacts_stay_on_admitted_host_after_config_refresh(tmp_path):
+    requests = []
+    data = b'proof'
+    mission_id = 'mis_fixture'
+    artifact = {
+        'type': 'file_transfer',
+        'url': '/api/cli/artifacts/' + 'a' * 32,
+        'filename': 'proof.txt',
+        'sha256': hashlib.sha256(data).hexdigest(),
+        'size': len(data),
+    }
+
+    def respond(request):
+        requests.append(request)
+        if request.url.path.endswith('/start'):
+            return httpx.Response(200, json={'ok': True, 'mission_id': mission_id})
+        if request.url.path.endswith('/events'):
+            return httpx.Response(200, json={'ok': True, 'events': [
+                {'id': 1, 'event': artifact}, {'id': 2, 'event': {'type': 'mission_complete'}},
+            ], 'cursor': 2, 'terminal': True})
+        assert request.url.path == artifact['url']
+        return httpx.Response(200, content=data)
+
+    with client(respond) as bridge:
+        assert bridge.mission_start('fixture request', references=[])['ok']
+        bridge.server_url = 'https://new.example.test'
+        bridge._client.base_url = bridge.server_url
+        event, completion = bridge.mission_stream(mission_id)
+        assert completion['type'] == 'mission_complete'
+        assert receive_file(event, bridge, tmp_path, mission_id=mission_id).read_bytes() == data
+    assert [r.method for r in requests] == ['POST', 'GET', 'GET']
+    assert {r.url.host for r in requests} == {'example.trycloudflare.com'}
 
 
 def test_connection_failure_retries_only_get_from_last_delivered_event(monkeypatch):

@@ -977,7 +977,7 @@ class WorkspaceApp:
             terminal = False
             for event in client.mission_stream(mid,last_event_id=response.get('cursor',0)):
                 if event.get('type')=='file_transfer':
-                    path = receive_file(event,client,Path.cwd())
+                    path = receive_file(event,client,Path.cwd(),mission_id=mid)
                     self.post(self.event,{'type':'file_received','path':str(path)})
                 else:
                     self.post(self.event,event)

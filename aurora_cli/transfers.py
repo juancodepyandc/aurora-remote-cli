@@ -22,7 +22,7 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def receive_file(event: dict, client, workspace: str | Path = "") -> Path:
+def receive_file(event: dict, client, workspace: str | Path = "", *, mission_id: str = "") -> Path:
     """Publish a local file only after its complete contents have been checked."""
     filename = event.get("filename")
     if (not isinstance(filename, str) or not filename or "\\" in filename
@@ -39,10 +39,10 @@ def receive_file(event: dict, client, workspace: str | Path = "") -> Path:
     with exclusive_file_lock(target.parent / f".{brand.APP_SLUG}-download-{lock_id}.lock"):
         if target.is_symlink() or not target.resolve().is_relative_to(root):
             raise ValueError("Transfer path escapes the workspace")
-        return _receive_file(event, client, target, filename)
+        return _receive_file(event, client, target, filename, mission_id)
 
 
-def _receive_file(event, client, target, filename):
+def _receive_file(event, client, target, filename, mission_id):
     checksum = event.get("sha256", "")
     size = event.get("size")
     remote = event.get("url")
@@ -51,6 +51,8 @@ def _receive_file(event, client, target, filename):
                 or not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum)
                 or type(size) is not int or size < 0):
             raise ValueError("Invalid artifact descriptor")
+        if mission_id:
+            remote = client.mission_host(mission_id).rstrip('/') + remote
     elif not isinstance(event.get("data"), str):
         raise ValueError("Missing transfer contents")
     if checksum and target.is_file() and target.stat().st_size == size and _digest(target) == checksum:
