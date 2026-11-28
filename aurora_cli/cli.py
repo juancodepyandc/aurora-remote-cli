@@ -705,7 +705,8 @@ def missions_verify_evidence(bundle, artifact):
 @missions_command.command(name="compare-evidence")
 @click.argument("local", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.argument("remote", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def missions_compare_evidence(local, remote):
+@click.option("--require-matching-request", is_flag=True, help="Require matching recorded request digests.")
+def missions_compare_evidence(local, remote, require_matching_request):
     """Compare verified JSON results from an explicit local/remote pair offline."""
     from .evidence_bundle import MAX_BYTES, compare_bundles, read_text
     from .json_evidence import strict_json_text
@@ -715,8 +716,11 @@ def missions_compare_evidence(local, remote):
         report = compare_bundles(left, right)
     except (KeyError, TypeError, OSError, ValueError, OverflowError, RecursionError) as exc:
         raise click.ClickException(str(exc)) from exc
+    request_confirmed = report['same_request'] is True
+    if require_matching_request:
+        report['matching_request_required'] = True
     click.echo(json.dumps(report, ensure_ascii=False))
-    if not report['comparable'] or not report['same_json']:
+    if not report['comparable'] or not report['same_json'] or (require_matching_request and not request_confirmed):
         raise click.exceptions.Exit(1)
 
 

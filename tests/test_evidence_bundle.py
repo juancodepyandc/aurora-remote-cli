@@ -75,21 +75,24 @@ def test_portable_json_evidence_roundtrip(tmp_path, monkeypatch, local, with_exe
     assert damaged.exit_code == 1 and 'Empreinte' in damaged.output
 
 
-@pytest.mark.parametrize(('remote_text', 'remote_path', 'comparable', 'same', 'differences'), [
-    ('{ "count": 4, "other": 4 }', '/count', True, True, []),
-    ('{"count":5,"other":4}', '/count', True, False, ['/count']),
-    ('{"count":4,"other":4}', '/other', False, True, []),
+@pytest.mark.parametrize(('remote_text', 'remote_path', 'remote_request', 'comparable', 'same', 'differences'), [
+    ('{ "count": 4, "other": 4 }', '/count', 'paired request', True, True, []),
+    ('{"count":5,"other":4}', '/count', 'paired request', True, False, ['/count']),
+    ('{"count":4,"other":4}', '/other', 'paired request', False, True, []),
+    ('{"count":4,"other":4}', '/count', 'different request', False, True, []),
+    ('{"count":4,"other":4}', '/count', None, True, True, []),
 ])
 def test_compare_evidence_checks_pair_and_reports_verified_paths(
-        tmp_path, monkeypatch, remote_text, remote_path, comparable, same, differences):
+        tmp_path, monkeypatch, remote_text, remote_path, remote_request, comparable, same, differences):
     def make(mission, artifact, path):
         evidence_id = 'ev_' + mission
         observed = json.loads(artifact)[path[1:]]
         local = mission.startswith('loc_')
+        request = 'paired request' if local else remote_request
         record = execution_record({
-            'status': 'completed', 'request': 'paired request',
+            'status': 'completed', 'request': request,
             'attempt_elapsed_seconds' if local else 'elapsed_seconds': 1.0 if local else 2.0,
-        }, local=local)
+        }, local=local) if request is not None else None
         return build_bundle(mission, artifact, {'bindings': [{
             'path': path, 'evidence_id': evidence_id, 'source_pointer': '/output',
         }]}, lambda _: {'id': evidence_id, 'tool': 'read_file', 'ok': True, 'output': observed}, execution=record)
@@ -107,5 +110,11 @@ def test_compare_evidence_checks_pair_and_reports_verified_paths(
     assert report['same_bytes'] is (remote_text == '{"count":4,"other":4}')
     assert report['differing_verified_paths'] == differences
     assert report['execution_latency_measured'] is False
-    assert report['same_request'] is True and report['durations_comparable'] is False
-    assert [r['duration_seconds'] for r in report['execution_records'].values()] == [1.0, 2.0]
+    expected_request = None if remote_request is None else remote_request == 'paired request'
+    assert report['same_request'] is expected_request and report['durations_comparable'] is False
+    assert report['same_contract'] is (remote_path == '/count')
+    assert report['execution_records']['local']['duration_seconds'] == 1.0
+    strict = CliRunner().invoke(cli.main, [
+        'missions', 'compare-evidence', str(left), str(right), '--require-matching-request',
+    ])
+    assert strict.exit_code == (0 if comparable and same and expected_request else 1), strict.output

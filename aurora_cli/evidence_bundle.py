@@ -136,7 +136,7 @@ def compare_bundles(local, remote):
             sorted(proof['expressions']),
         )
 
-    comparable = contract(left, local['proof']) == contract(right, remote['proof'])
+    same_contract = contract(left, local['proof']) == contract(right, remote['proof'])
     local_json, remote_json = (strict_json_text(bundle['proof']['artifact'], max_chars=MAX_BYTES)
                                for bundle in (local, remote))
     common_paths = sorted({item['path'] for item in left['bindings']} &
@@ -145,11 +145,14 @@ def compare_bundles(local, remote):
     for run, scope in ((local_run, 'local_attempt'), (remote_run, 'remote_admission_to_completion')):
         if run is not None and run['duration_scope'] != scope:
             raise ValueError('Périmètre de durée incompatible avec le parcours')
+    same_request = (local_run['request_sha256'] == remote_run['request_sha256']
+                    if local_run and remote_run else None)
     return {
         'schema': 'jobia.mission-comparison.v1',
         'local_mission_id': local_id,
         'remote_mission_id': remote_id,
-        'comparable': comparable,
+        'comparable': same_contract and same_request is not False,
+        'same_contract': same_contract,
         'same_json': equal(local_json, remote_json),
         'same_bytes': left['artifact_sha256'] == right['artifact_sha256'],
         'differing_verified_paths': [path for path in common_paths
@@ -161,6 +164,5 @@ def compare_bundles(local, remote):
         'execution_latency_measured': False,
         'durations_comparable': False,
         'execution_records': {'local': local_run, 'remote': remote_run},
-        'same_request': (local_run['request_sha256'] == remote_run['request_sha256']
-                         if local_run and remote_run else None),
+        'same_request': same_request,
     }
