@@ -79,6 +79,7 @@ def _receive_file(event, client, target, filename):
                         if not match or tuple(map(int, match.groups())) != (offset, size - 1, size):
                             raise ValueError("Invalid download range")
                         mode = "ab"
+                        fresh_digest = None
                     elif response.status_code == 200:
                         offset = 0
                         mode = "wb"

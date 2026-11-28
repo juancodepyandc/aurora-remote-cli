@@ -3,6 +3,9 @@ import tempfile
 import hashlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import httpx
 from aurora_cli.transfers import _digest, receive_file
 
 class TestAuroraTransfers(unittest.TestCase):
@@ -61,6 +64,41 @@ class TestAuroraTransfers(unittest.TestCase):
             received = list(workers.map(lambda _: receive_file(event, None, self.workspace), range(8)))
         assert len(set(received)) == 1
         assert received[0].read_bytes() == content
+
+
+def test_interrupted_remote_transfer_resumes_and_verifies_the_complete_file(tmp_path, monkeypatch):
+    from aurora_cli import transfers
+
+    first_chunk = b'a' * (1024 * 1024)
+    remainder = b'end'
+    content = first_chunk + remainder
+    digest = hashlib.sha256(content).hexdigest()
+    received_ranges = []
+
+    class InterruptedStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield first_chunk
+            raise httpx.ReadError('interrupted')
+
+    def respond(request):
+        received_ranges.append(request.headers.get('Range'))
+        if len(received_ranges) == 1:
+            return httpx.Response(200, stream=InterruptedStream())
+        assert request.headers['If-Range'] == f'"{digest}"'
+        return httpx.Response(206, headers={
+            'Content-Range': f'bytes {len(first_chunk)}-{len(content) - 1}/{len(content)}',
+        }, content=remainder)
+
+    monkeypatch.setattr(transfers.time, 'sleep', lambda _: None)
+    target = tmp_path / 'delivery.bin'
+    target.write_bytes(b'previous verified delivery')
+    with httpx.Client(base_url='https://bridge.test', transport=httpx.MockTransport(respond)) as client:
+        result = receive_file({
+            'filename': target.name, 'url': '/api/cli/artifacts/' + 'a' * 32,
+            'sha256': digest, 'size': len(content),
+        }, SimpleNamespace(_client=client), tmp_path)
+    assert received_ranges == [None, f'bytes={len(first_chunk)}-']
+    assert result.read_bytes() == content
 
 if __name__ == "__main__":
     unittest.main()
