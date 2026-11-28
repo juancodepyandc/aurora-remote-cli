@@ -6,6 +6,7 @@ from click.testing import CliRunner
 
 from aurora_cli import cli
 from aurora_cli.core import locations
+from aurora_cli.evidence_bundle import build_bundle
 
 
 @pytest.mark.parametrize('local', [False, True])
@@ -55,3 +56,32 @@ def test_portable_json_evidence_roundtrip(tmp_path, monkeypatch, local):
     bundle.write_text(json.dumps(tampered), encoding='utf-8')
     damaged = runner.invoke(cli.main, verify_args[:-2])
     assert damaged.exit_code == 1 and 'Empreinte' in damaged.output
+
+
+@pytest.mark.parametrize(('remote_text', 'remote_path', 'comparable', 'same', 'differences'), [
+    ('{ "count": 4, "other": 4 }', '/count', True, True, []),
+    ('{"count":5,"other":4}', '/count', True, False, ['/count']),
+    ('{"count":4,"other":4}', '/other', False, True, []),
+])
+def test_compare_evidence_checks_pair_and_reports_verified_paths(
+        tmp_path, monkeypatch, remote_text, remote_path, comparable, same, differences):
+    def make(mission, artifact, path):
+        evidence_id = 'ev_' + mission
+        observed = json.loads(artifact)[path[1:]]
+        return build_bundle(mission, artifact, {'bindings': [{
+            'path': path, 'evidence_id': evidence_id, 'source_pointer': '/output',
+        }]}, lambda _: {'id': evidence_id, 'tool': 'read_file', 'ok': True, 'output': observed})
+
+    left = tmp_path / 'local.json'
+    right = tmp_path / 'remote.json'
+    left.write_text(json.dumps(make('loc_' + 'a' * 32, '{"count":4,"other":4}', '/count')), encoding='utf-8')
+    right.write_text(json.dumps(make('mis_' + 'b' * 16, remote_text, remote_path)), encoding='utf-8')
+    monkeypatch.setattr(cli, '_client', lambda: pytest.fail('comparison opened a bridge'))
+    result = CliRunner().invoke(cli.main, ['missions', 'compare-evidence', str(left), str(right)])
+    assert result.exit_code == (0 if comparable and same else 1), result.output
+    report = json.loads(result.output)
+    assert report['same_json'] is same
+    assert report['comparable'] is comparable
+    assert report['same_bytes'] is (remote_text == '{"count":4,"other":4}')
+    assert report['differing_verified_paths'] == differences
+    assert report['execution_latency_measured'] is False

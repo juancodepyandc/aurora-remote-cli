@@ -694,6 +694,24 @@ def missions_verify_evidence(bundle, artifact):
     click.echo(json.dumps(report, ensure_ascii=False))
 
 
+@missions_command.command(name="compare-evidence")
+@click.argument("local", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("remote", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def missions_compare_evidence(local, remote):
+    """Compare verified JSON results from an explicit local/remote pair offline."""
+    from .evidence_bundle import MAX_BYTES, compare_bundles, read_text
+    from .json_evidence import strict_json_text
+
+    try:
+        left, right = (strict_json_text(read_text(path), max_chars=MAX_BYTES) for path in (local, remote))
+        report = compare_bundles(left, right)
+    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(report, ensure_ascii=False))
+    if not report['comparable'] or not report['same_json']:
+        raise click.exceptions.Exit(1)
+
+
 @missions_command.command(name="resume")
 @click.argument("mission_id")
 @click.option("--model", default="", help="Continue the same objective using another available model.")

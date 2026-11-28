@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .json_evidence import compare_evidence, strict_json_text, validate_bindings
+from .json_evidence import compare_evidence, equal, pointer, strict_json_text, validate_bindings
 
 SCHEMA = 'jobia.json-evidence-bundle.v1'
 MAX_BYTES = 8 * 1024 * 1024
@@ -77,3 +77,39 @@ def verify_bundle(bundle, artifact=None):
     return {**report, 'mission_id': proof['mission_id'], 'artifact_sha256': proof['artifact_sha256'],
             'external_artifact_checked': artifact is not None,
             'authenticity': 'not_authenticated'}
+
+
+def compare_bundles(local, remote):
+    """Compare explicitly paired recorded results after re-verifying both proofs."""
+    left, right = (verify_bundle(bundle) for bundle in (local, remote))
+    local_id, remote_id = left['mission_id'], right['mission_id']
+    if (not isinstance(local_id, str) or not local_id.startswith('loc_')
+            or not isinstance(remote_id, str) or not remote_id.startswith('mis_')):
+        raise ValueError('Le premier dossier doit être local et le second distant')
+
+    def contract(report, proof):
+        return (
+            sorted((item['path'], item['relation']) for item in report['bindings']),
+            sorted(proof['expressions']),
+        )
+
+    comparable = contract(left, local['proof']) == contract(right, remote['proof'])
+    local_json, remote_json = (strict_json_text(bundle['proof']['artifact'], max_chars=MAX_BYTES)
+                               for bundle in (local, remote))
+    common_paths = sorted({item['path'] for item in left['bindings']} &
+                          {item['path'] for item in right['bindings']})
+    return {
+        'schema': 'jobia.mission-comparison.v1',
+        'local_mission_id': local_id,
+        'remote_mission_id': remote_id,
+        'comparable': comparable,
+        'same_json': equal(local_json, remote_json),
+        'same_bytes': left['artifact_sha256'] == right['artifact_sha256'],
+        'differing_verified_paths': [path for path in common_paths
+                                     if not equal(pointer(local_json, path), pointer(remote_json, path))],
+        'local_artifact_sha256': left['artifact_sha256'],
+        'remote_artifact_sha256': right['artifact_sha256'],
+        'scope': 'Comparison of verified retained JSON and declared saved-field contracts',
+        'authenticity': 'not_authenticated',
+        'execution_latency_measured': False,
+    }
