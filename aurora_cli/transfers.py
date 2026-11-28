@@ -32,12 +32,14 @@ def receive_file(event: dict, client, workspace: str | Path = "", *, mission_id:
         raise ValueError("Invalid transfer filename")
     root = Path(workspace or os.getcwd()).resolve()
     target = root.joinpath(*filename.split("/"))
-    if target.is_symlink() or not target.resolve().is_relative_to(root):
+    # Resolve only the directory before locking. A concurrent atomic rename of
+    # the destination can make Windows temporarily fail to resolve the file.
+    if not target.parent.resolve().is_relative_to(root):
         raise ValueError("Transfer path escapes the workspace")
     target.parent.mkdir(parents=True, exist_ok=True)
     lock_id = hashlib.sha256(os.path.normcase(target.name).encode()).hexdigest()
     with exclusive_file_lock(target.parent / f".{brand.APP_SLUG}-download-{lock_id}.lock"):
-        if target.is_symlink() or not target.resolve().is_relative_to(root):
+        if target.is_symlink() or not target.parent.resolve().is_relative_to(root):
             raise ValueError("Transfer path escapes the workspace")
         return _receive_file(event, client, target, filename, mission_id)
 

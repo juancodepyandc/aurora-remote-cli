@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from aurora_cli.transfers import _digest, receive_file
 
 class TestAuroraTransfers(unittest.TestCase):
@@ -99,6 +100,25 @@ def test_interrupted_remote_transfer_resumes_and_verifies_the_complete_file(tmp_
         }, SimpleNamespace(_client=client), tmp_path)
     assert received_ranges == [None, f'bytes={len(first_chunk)}-']
     assert result.read_bytes() == content
+
+
+def test_transfer_confinement_does_not_resolve_a_destination_being_replaced(tmp_path, monkeypatch):
+    import base64
+
+    root = tmp_path.resolve()
+    target = root / 'output' / 'proof.txt'
+    resolve = Path.resolve
+
+    def resolve_during_rename(path, *args, **kwargs):
+        if path == target:
+            pytest.fail('The destination file is unstable during publication on Windows')
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', resolve_during_rename)
+    data = b'proof'
+    event = {'filename': 'output/proof.txt', 'data': base64.b64encode(data).decode('ascii'),
+             'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+    assert receive_file(event, None, root).read_bytes() == data
 
 if __name__ == "__main__":
     unittest.main()
