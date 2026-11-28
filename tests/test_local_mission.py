@@ -234,6 +234,8 @@ def test_structured_runtime_drives_real_effects_and_evidence(tmp_path):
     state = execute_local('Deliver',workspace=tmp_path,permissions='STANDARD',model='fixture',
                           runtime=SimpleNamespace(complete=lambda *a,**k:json.dumps(next(replies))))
     assert state['status']=='completed'
+    assert state['attempt_elapsed_seconds'] > 0
+    assert state['context_tokens'] == 8192
     assert (tmp_path/'result.txt').read_bytes()==b'LOCAL_OK\n'
     assert state['verified'] and state['files']
 

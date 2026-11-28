@@ -638,12 +638,13 @@ def missions_evidence_command(mission_id, evidence_id, pointer, tool, offset, li
 @click.argument("mission_id")
 @click.argument("artifact", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.argument("contract", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def missions_export_evidence(mission_id, artifact, contract):
+@click.option("--with-execution", is_flag=True, help="Join recorded execution metadata for a completed mission.")
+def missions_export_evidence(mission_id, artifact, contract, with_execution):
     """Export a JSON deliverable and selected tool receipts to stdout."""
     from contextlib import nullcontext
     import re
 
-    from .evidence_bundle import MAX_BYTES, build_bundle, read_text
+    from .evidence_bundle import MAX_BYTES, build_bundle, execution_record, read_text
     from .json_evidence import strict_json_text
 
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', mission_id):
@@ -672,8 +673,15 @@ def missions_export_evidence(mission_id, artifact, contract):
                     raise ValueError('Le bridge ne fournit pas le reçu complet : ' + receipt_id)
                 return result['value']
 
-            bundle = build_bundle(mission_id, artifact_text, spec, load_receipt)
-    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+            execution = None
+            if with_execution:
+                if not local:
+                    state = _require_remote_ok(client.mission_status(mission_id))
+                    if state.get('id') != mission_id:
+                        raise ValueError('État reçu pour une autre mission')
+                execution = execution_record(state, local=local)
+            bundle = build_bundle(mission_id, artifact_text, spec, load_receipt, execution=execution)
+    except (KeyError, TypeError, OSError, ValueError, OverflowError, RecursionError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(bundle, ensure_ascii=False, separators=(',', ':')), nl=False)
 
@@ -689,7 +697,7 @@ def missions_verify_evidence(bundle, artifact):
     try:
         report = verify_bundle(strict_json_text(read_text(bundle), max_chars=MAX_BYTES),
                                read_text(artifact) if artifact else None)
-    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+    except (KeyError, TypeError, OSError, ValueError, OverflowError, RecursionError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(report, ensure_ascii=False))
 
@@ -705,7 +713,7 @@ def missions_compare_evidence(local, remote):
     try:
         left, right = (strict_json_text(read_text(path), max_chars=MAX_BYTES) for path in (local, remote))
         report = compare_bundles(left, right)
-    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+    except (KeyError, TypeError, OSError, ValueError, OverflowError, RecursionError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(report, ensure_ascii=False))
     if not report['comparable'] or not report['same_json']:

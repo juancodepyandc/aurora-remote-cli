@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 from .core import locations
@@ -1026,6 +1027,8 @@ class LocalMission:
         if self.state['pending_action']:
             raise ValueError('Action en attente de résultat ; aucun succès annoncé')
         self.state.update(status='completed', result=text)
+        if hasattr(self, '_attempt_start'):
+            self.state['attempt_elapsed_seconds'] = time.monotonic() - self._attempt_start
         self.save()
         return True
 
@@ -1034,7 +1037,9 @@ class LocalMission:
             return self.finish(self.state['result'])
         if self.state['pending_action']:
             raise RuntimeError('Action précédente de résultat inconnu ; checkpoint conservé sans rejeu : '+str(self.path))
-        self.state.update(status='running', model=model)
+        self._attempt_start = time.monotonic()
+        self.state.pop('attempt_elapsed_seconds', None)
+        self.state.update(status='running', model=model, context_tokens=context_tokens)
         self.save()
         protocol = '''Execute the original request using only actual tools. Return ONE tool/args JSON object per turn, matching the schema.
 Apply 3-Regime Adaptive Epistemic Intelligence:
