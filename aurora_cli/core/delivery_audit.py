@@ -5,13 +5,26 @@ Missing evidence is never promoted to a successful check.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+import shutil
 
 from .glb_validation import inspect_glb
 
 
-def audit_delivery(asset: Path) -> dict:
+def _scoped_file(directory, relative):
+    if not isinstance(relative, str) or not relative:
+        raise ValueError('Chemin de preuve absent')
+    path = (directory / relative).resolve()
+    if not path.is_relative_to(directory.resolve()):
+        raise ValueError('Preuve hors du dossier de travail')
+    if not path.is_file():
+        raise ValueError(f'Preuve absente : {path.name}')
+    return path
+
+
+def audit_delivery(asset: Path, *, proof_directory: Path | None = None) -> dict:
     from .pipeline import _digest, _visual_contract
 
     asset = asset.expanduser().resolve()
@@ -28,24 +41,20 @@ def audit_delivery(asset: Path) -> dict:
         if not condition:
             raise ValueError(message)
 
-    def scoped_file(directory, relative):
-        require(isinstance(relative, str) and bool(relative), 'Chemin de preuve absent')
-        path = (directory / relative).resolve()
-        require(path.is_relative_to(directory.resolve()), 'Preuve hors du dossier de travail')
-        require(path.is_file(), f'Preuve absente : {path.name}')
-        return path
-
     def structure():
         require(asset.suffix.casefold() == '.glb', 'Cette vérification concerne les fichiers GLB')
         return inspect_glb(asset, require_textures=True)
 
     check('structure_et_uv', structure)
     state = checkpoint = None
-    for candidate in sorted((asset.parent / '.jobia').glob('*/job.json')):
+    candidates = ([proof_directory / 'job.json'] if proof_directory is not None
+                  else sorted((asset.parent / '.jobia').glob('*/job.json')))
+    for candidate in candidates:
         try:
-            data = json.loads(candidate.read_text(encoding='utf-8'))
+            data = json.loads(_scoped_file(candidate.parent, candidate.name).read_text(encoding='utf-8'))
             delivered = data.get('delivered') or {}
-            matches = (asset.parent / delivered.get('filename', '')).resolve() == asset
+            matches = (data.get('schema') == 'jobia.3d-delivery-proof.v1' if proof_directory is not None
+                       else (asset.parent / delivered.get('filename', '')).resolve() == asset)
         except (OSError, ValueError, TypeError, AttributeError):
             # An unrelated interrupted/corrupt job does not invalidate this
             # asset's evidence. Without attribution it cannot certify it either.
@@ -69,7 +78,7 @@ def audit_delivery(asset: Path) -> dict:
             require(_digest(asset) == delivered.get('sha256'), 'Fichier livré modifié')
             require(delivered.get('visual_contract') == _visual_contract(),
                     'Contrôles anciens : réévaluation nécessaire avec le code actuel')
-            proof = scoped_file(job_dir, delivered.get('visual_report'))
+            proof = _scoped_file(job_dir, delivered.get('visual_report'))
             require(_digest(proof) == delivered.get('visual_report_sha256'), 'Rapport de contrôle modifié')
             measured = json.loads(proof.read_text(encoding='utf-8'))
             require(measured.get('mesh_sha256') == delivered.get('sha256'),
@@ -83,10 +92,10 @@ def audit_delivery(asset: Path) -> dict:
         else:
             def reference():
                 accepted = state.get('accepted_reference') or {}
-                path = scoped_file(job_dir, accepted.get('filename'))
+                path = _scoped_file(job_dir, accepted.get('filename'))
                 require(_digest(path) == accepted.get('sha256') == measured.get('reference_sha256'),
                         'Référence de livraison modifiée ou différente')
-                conditioning = scoped_file(job_dir, measured.get('measured_reference'))
+                conditioning = _scoped_file(job_dir, measured.get('measured_reference'))
                 require(_digest(conditioning) == measured.get('measured_reference_sha256'),
                         'Image de conditionnement modifiée')
                 return {'source_sha256': accepted['sha256'], 'kind': accepted.get('kind', 'generated_reference')}
@@ -113,14 +122,14 @@ def audit_delivery(asset: Path) -> dict:
                 hashes = measured.get('previews_sha256') or []
                 require(len(hashes) == len(previews), 'Empreintes des rendus absentes')
                 for filename, expected in zip(previews, hashes):
-                    path = scoped_file(job_dir, filename)
+                    path = _scoped_file(job_dir, filename)
                     require(_digest(path) == expected, 'Rendu de contrôle modifié')
                 return {'views': len(views), 'render_mode': measured.get('render_mode')}
 
             def semantic():
                 review = measured.get('semantic_review') or {}
                 verdict = review.get('verdict') or {}
-                sheet = scoped_file(job_dir, measured.get('contact_sheet'))
+                sheet = _scoped_file(job_dir, measured.get('contact_sheet'))
                 require(_digest(sheet) == review.get('preview_sha256'), 'Planche de contrôle modifiée')
                 observations = verdict.get('checks') or []
                 require(review.get('status') == 'done' and verdict.get('match') is True
@@ -141,3 +150,57 @@ def audit_delivery(asset: Path) -> dict:
                 scope='3d_recorded_delivery_checks',
                 limits='Vérification locale des preuves conservées, pas une certification indépendante '
                        'ni une garantie de perfection. Aucun autre module n’est certifié par ce rapport.')
+
+
+def export_delivery_proof(asset: Path, destination: Path) -> dict:
+    """Copy only attributed proof files. The caller keeps the original GLB separately."""
+    from .pipeline import _digest
+
+    audit = audit_delivery(asset)
+    if not audit['verified']:
+        raise ValueError('Contrôles d’origine incomplets : export des preuves refusé')
+    checkpoint = Path(audit['checkpoint'])
+    source = checkpoint.parent
+    state = json.loads(checkpoint.read_text(encoding='utf-8'))
+    delivered = state['delivered']
+    report_path = _scoped_file(source, delivered['visual_report'])
+    report_bytes = report_path.read_bytes()
+    if hashlib.sha256(report_bytes).hexdigest() != delivered['visual_report_sha256']:
+        raise ValueError('Le rapport d’origine a changé pendant l’export')
+    measured = json.loads(report_bytes)
+    accepted = state['accepted_reference']
+    destination.mkdir()
+    try:
+        def copy_proof(raw, label):
+            path = _scoped_file(source, raw)
+            name = label + path.suffix
+            shutil.copyfile(path, destination / name)
+            return name
+
+        reference = copy_proof(accepted['filename'], 'reference')
+        measured['measured_reference'] = copy_proof(measured['measured_reference'], 'conditioning')
+        measured['contact_sheet'] = copy_proof(measured['contact_sheet'], 'contact-sheet')
+        measured['previews'] = [copy_proof(path, f'view-{index}') for index, path in enumerate(measured['previews'])]
+        portable_report = destination / 'report.json'
+        portable_report.write_text(json.dumps(measured, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+        manifest = {
+            'schema': 'jobia.3d-delivery-proof.v1',
+            'status': 'completed',
+            'accepted_reference': {
+                'filename': reference, 'sha256': accepted['sha256'],
+                'kind': accepted.get('kind', 'generated_reference'),
+            },
+            'delivered': {
+                'sha256': delivered['sha256'], 'visual_contract': delivered['visual_contract'],
+                'visual_report': portable_report.name, 'visual_report_sha256': _digest(portable_report),
+                'source_report_sha256': delivered['visual_report_sha256'],
+            },
+        }
+        (destination / 'job.json').write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
+        verified = audit_delivery(asset, proof_directory=destination)
+        if not verified['verified']:
+            raise ValueError('Le dossier copié ne satisfait pas les contrôles de livraison')
+        return verified
+    except (OSError, ValueError, TypeError, KeyError, KeyboardInterrupt):
+        shutil.rmtree(destination)
+        raise

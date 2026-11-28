@@ -950,6 +950,26 @@ def ask(request, tier, as_json, verbose):
                      f"jobia generate-3d --image <fichier> --output <fichier.glb>")
 
 
+@main.command(name="verify-3d")
+@click.argument("asset", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--proof", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--export-proof", type=click.Path(file_okay=False, path_type=Path))
+def verify_3d(asset, proof, export_proof):
+    """Verify a GLB against retained or portable delivery evidence."""
+    from .core.delivery_audit import audit_delivery, export_delivery_proof
+
+    if proof is not None and export_proof is not None:
+        raise click.UsageError('--proof et --export-proof sont incompatibles')
+    try:
+        report = (export_delivery_proof(asset, export_proof) if export_proof is not None
+                  else audit_delivery(asset, proof_directory=proof))
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(report, ensure_ascii=False))
+    if not report['verified']:
+        raise click.exceptions.Exit(1)
+
+
 @main.command(name="create-3d")
 @click.argument("prompt")
 @click.option("--output", default=None, help="Delivery directory (otherwise inferred from the request)")

@@ -87,6 +87,30 @@ def test_complete_attributed_evidence_can_be_verified(tmp_path):
     assert result['checks']['textures_decodees']['detail']['limit'].endswith('pas une mesure BRDF.')
 
 
+def test_verify_3d_exports_a_relocatable_proof_without_copying_the_asset(tmp_path):
+    from click.testing import CliRunner
+    from aurora_cli.cli import main
+
+    asset, _, checkpoint = evidence(tmp_path)
+    (checkpoint.parent / 'unrelated.txt').write_text('not evidence', encoding='utf-8')
+    runner = CliRunner()
+    proof = tmp_path / 'proof'
+    exported = runner.invoke(main, ['verify-3d', str(asset), '--export-proof', str(proof)])
+    assert exported.exit_code == 0, exported.output
+    assert not list(proof.glob('*.glb'))
+    assert not (proof / 'unrelated.txt').exists()
+    relocated = proof.rename(tmp_path / 'relocated')
+    moved_asset = asset.rename(tmp_path / 'renamed.glb')
+    verification = ['verify-3d', str(moved_asset), '--proof', str(relocated)]
+    verified = runner.invoke(main, verification)
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)['verified']
+    (relocated / 'view-0.png').write_bytes(b'changed')
+    changed = runner.invoke(main, verification)
+    assert changed.exit_code == 1
+    assert json.loads(changed.output)['checks']['rendus']['status'] == 'failed'
+
+
 @pytest.mark.parametrize('target', ['asset', 'reference', 'preview', 'sheet', 'report'])
 def test_any_changed_evidence_revokes_verification(tmp_path, target):
     asset, report, _ = evidence(tmp_path)
