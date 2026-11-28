@@ -634,6 +634,66 @@ def missions_evidence_command(mission_id, evidence_id, pointer, tool, offset, li
     click.echo(json.dumps(result,ensure_ascii=False,indent=2))
 
 
+@missions_command.command(name="export-evidence")
+@click.argument("mission_id")
+@click.argument("artifact", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("contract", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def missions_export_evidence(mission_id, artifact, contract):
+    """Export a JSON deliverable and selected tool receipts to stdout."""
+    from contextlib import nullcontext
+    import re
+
+    from .evidence_bundle import MAX_BYTES, build_bundle, read_text
+    from .json_evidence import strict_json_text
+
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', mission_id):
+        raise click.BadParameter('Identifiant de mission invalide', param_hint='MISSION_ID')
+    local = bool(re.fullmatch(r'loc_[0-9a-f]{32}', mission_id))
+    try:
+        artifact_text = read_text(artifact)
+        spec = strict_json_text(read_text(contract))
+        with nullcontext() if local else _client() as client:
+            if local:
+                checkpoint = locations.data_dir() / 'local-missions' / (mission_id + '.json')
+                state = strict_json_text(read_text(checkpoint), max_chars=MAX_BYTES)
+                if not isinstance(state, dict) or state.get('id') != mission_id:
+                    raise ValueError('Checkpoint de mission incohérent')
+                retained = {receipt['id']: receipt for receipt in state['evidence']}
+
+            def load_receipt(receipt_id):
+                if local:
+                    if receipt_id not in retained:
+                        raise ValueError('Reçu absent du checkpoint : ' + receipt_id)
+                    return retained[receipt_id]
+                result = _require_remote_ok(client.mission_evidence(mission_id, evidence_id=receipt_id))
+                if result.get('mission_id') != mission_id or result.get('evidence_id') != receipt_id:
+                    raise ValueError('Réponse du bridge liée à une autre preuve')
+                if 'value' not in result or result.get('value_complete') is False:
+                    raise ValueError('Le bridge ne fournit pas le reçu complet : ' + receipt_id)
+                return result['value']
+
+            bundle = build_bundle(mission_id, artifact_text, spec, load_receipt)
+    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(bundle, ensure_ascii=False, separators=(',', ':')), nl=False)
+
+
+@missions_command.command(name="verify-evidence")
+@click.argument("bundle", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--artifact", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def missions_verify_evidence(bundle, artifact):
+    """Recheck a portable proof and, optionally, the exact delivered file offline."""
+    from .evidence_bundle import MAX_BYTES, read_text, verify_bundle
+    from .json_evidence import strict_json_text
+
+    try:
+        report = verify_bundle(strict_json_text(read_text(bundle), max_chars=MAX_BYTES),
+                               read_text(artifact) if artifact else None)
+    except (KeyError, TypeError, OSError, ValueError, RecursionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(report, ensure_ascii=False))
+
+
 @missions_command.command(name="resume")
 @click.argument("mission_id")
 @click.option("--model", default="", help="Continue the same objective using another available model.")

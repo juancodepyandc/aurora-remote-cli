@@ -143,8 +143,8 @@ def pointer(value, path):
     return value
 
 
-def strict_json_text(text):
-    if not isinstance(text, str) or len(text) > 65536:
+def strict_json_text(text, *, max_chars=65536):
+    if not isinstance(text, str) or len(text) > max_chars:
         raise ValueError('Explicit source JSON decoding requires a bounded string')
     def pairs(items):
         result = {}
