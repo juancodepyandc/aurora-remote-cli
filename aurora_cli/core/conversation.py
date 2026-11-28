@@ -68,10 +68,9 @@ class Conversation(list):
         self.revision = state.get('revision', 0)
 
     @classmethod
-    def open(cls, *, root: Path | None = None, project: Path | None = None):
+    def open(cls, *, root: Path | None = None, project: Path | None = None, create=True):
         scope = hashlib.sha256(str((project or Path.cwd()).resolve()).encode()).hexdigest()[:16]
         root = root or locations.sessions_dir() / 'conversations' / scope
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
         active = root / 'active.json'
         if active.exists():
             session_id = json.loads(active.read_text(encoding='utf-8'))['session_id']
@@ -79,6 +78,9 @@ class Conversation(list):
                 raise ValueError('Identifiant de conversation invalide.')
             state = json.loads((root / f'{session_id}.json').read_text(encoding='utf-8'))
             return cls(root, session_id, state)
+        if not create:
+            return None
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
         return cls(root, uuid.uuid4().hex, {'messages': [], 'attempts': []}).activate()
 
     def _write(self, path, value):

@@ -55,6 +55,55 @@ def test_local_input_hash_is_retained_and_changed_input_blocks_resume(tmp_path):
         LocalMission('inspect input', tmp_path, input_files=[protected])
 
 
+def test_mission_preview_is_offline_and_does_not_admit_or_create_history(tmp_path, monkeypatch):
+    from aurora_cli.bridge import Bridge
+    from aurora_cli.core import locations
+    from aurora_cli import routing
+
+    config.set_keys(server_url='https://bridge.test', api_key='fixture-key')
+    monkeypatch.setattr(Bridge, '__init__', lambda *a, **k: pytest.fail('preview opened a bridge'))
+    monkeypatch.setattr(routing, 'remote_readiness', lambda: pytest.fail('preview probed readiness'))
+    workspace = tmp_path / 'project'
+    workspace.mkdir()
+    reference = workspace / 'input.txt'
+    reference.write_bytes(b'source')
+    result = CliRunner().invoke(cli.main, [
+        'mission', 'inspect input', '--plan', '--host', 'auto', '--workspace', str(workspace),
+        '--input', str(reference), '--permissions', 'SAFE', '--context-tokens', '4096',
+    ])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report['schema'] == 'jobia.mission-preview.v1'
+    assert report['readiness_checked'] is False
+    remote, local = report['routes']
+    assert (remote['host'], remote['hostname'], remote['input_transfer']) == (
+        'remote', 'bridge.test', 'upload_to_bridge',
+    )
+    assert (local['host'], local['input_transfer']) == ('local', 'workspace_read')
+    for route in (remote, local):
+        assert route['inputs'] == [{'path': str(reference.resolve()), 'size': 6}]
+        assert route['permissions'] == 'SAFE'
+        assert route['context_tokens'] == 4096
+    assert not (locations.sessions_dir() / 'conversations').exists()
+    assert not (locations.data_dir() / 'local-missions').exists()
+    assert 'fixture-key' not in result.output
+
+
+def test_mission_preview_rejects_input_outside_local_workspace(tmp_path):
+    workspace = tmp_path / 'project'
+    workspace.mkdir()
+    reference = tmp_path / 'outside.txt'
+    reference.write_bytes(b'source')
+    result = CliRunner().invoke(cli.main, [
+        'mission', 'inspect input', '--plan', '--host', 'local', '--workspace', str(workspace),
+        '--input', str(reference),
+    ])
+    assert result.exit_code == 1
+    route, = json.loads(result.output)['routes']
+    assert route['inputs_valid'] is False
+    assert 'hors du workspace' in route['error']
+
+
 def test_real_write_read_verify_and_durable_resume_without_rewriting(tmp_path):
     mission = LocalMission('Deliver exact bytes', tmp_path, 'STANDARD')
     plan(mission)

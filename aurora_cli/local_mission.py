@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,18 @@ from .core.security import is_forbidden
 from .json_evidence import BINDING_SCHEMA, compare_evidence, strict_json_text, inspect_receipt, observed_binding_schema
 
 
-import shlex
+def workspace_target(root, raw):
+    if not isinstance(raw, str) or not raw or '\x00' in raw:
+        raise ValueError('Chemin requis')
+    path = Path(raw).expanduser()
+    resolved = (root / path).resolve()
+    if not resolved.is_relative_to(root) or is_forbidden(resolved):
+        raise ValueError('Chemin hors du workspace')
+    if any(part in {'.git', '.secrets', '.ssh'} for part in resolved.relative_to(root).parts):
+        raise ValueError('Répertoire privé/protégé')
+    if resolved.name == '.env' or resolved.name.startswith('.env.'):
+        raise ValueError('Fichier de secrets protégé')
+    return resolved
 
 
 class MCPOutcomeUnknown(RuntimeError):
@@ -295,19 +307,7 @@ class LocalMission:
         _atomic(self.path, (json.dumps(self.state, ensure_ascii=False, indent=2)+'\n').encode('utf-8'))
 
     def target(self, raw):
-        if not isinstance(raw, str) or not raw or '\x00' in raw:
-            raise ValueError('Chemin requis')
-        path = Path(raw).expanduser()
-        if not path.is_absolute():
-            path = self.root / path
-        resolved = path.resolve()
-        if not resolved.is_relative_to(self.root) or is_forbidden(resolved):
-            raise ValueError('Chemin hors du workspace')
-        if any(part in {'.git', '.secrets', '.ssh'} for part in resolved.relative_to(self.root).parts):
-            raise ValueError('Répertoire privé/protégé')
-        if resolved.name == '.env' or resolved.name.startswith('.env.'):
-            raise ValueError('Fichier de secrets protégé')
-        return resolved
+        return workspace_target(self.root, raw)
 
     def _input_reference(self, raw):
         path = self.target(str(raw))

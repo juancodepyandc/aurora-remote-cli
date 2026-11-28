@@ -445,16 +445,30 @@ def permissions(level):
               default=None, help="Permissions for this mission; otherwise use the saved setting.")
 @click.option("--context-tokens", type=click.IntRange(1024, 131072), default=None,
               help="Ollama context for this mission (more context needs more memory); otherwise use server defaults.")
-def mission(request, model, server_workspace, permissions, context_tokens, host, workspace, resume_local, input_files):
+@click.option('--plan', is_flag=True, help='Prévisualiser une nouvelle mission en JSON, hors ligne et sans admission.')
+def mission(request, model, server_workspace, permissions, context_tokens, host, workspace, resume_local, input_files, plan):
     """Execute a mission on the selected host and retain real evidence."""
     from aurora_cli.core.conversation import Conversation
-    history = Conversation.open(project=workspace or Path.cwd())
-    retained = history.state.get('pending_request') or history.state.get('active_mission_id')
+    if plan and resume_local:
+        raise click.UsageError('--plan décrit une nouvelle mission ; --resume-local reprend un checkpoint existant.')
+    project = workspace or Path.cwd()
+    history = Conversation.open(project=project, create=False) if plan else Conversation.open(project=project)
+    state = history.state if history is not None else {}
+    retained = state.get('pending_request') or state.get('active_mission_id')
     mode = 'local' if resume_local else host or ('remote' if server_workspace is not None else config.get('mode','auto'))
     if retained and mode != 'remote' and not resume_local:
         raise click.ClickException('Mission distante déjà acceptée ou incertaine ; utilise /retry ou missions watch/resume. Aucun repli local.')
     if not request and not resume_local:
         raise click.UsageError('Une demande est requise pour une nouvelle mission.')
+    if plan:
+        if retained:
+            raise click.ClickException('Mission distante déjà acceptée ou incertaine ; consulte son état avant une nouvelle demande.')
+        report = _preview_mission(request, model, server_workspace, permissions, context_tokens,
+                                  mode, project, input_files)
+        click.echo(json.dumps(report, ensure_ascii=False))
+        if not any(route['inputs_valid'] for route in report['routes']):
+            raise click.exceptions.Exit(1)
+        return
     remote = mode == 'remote'
     if mode == 'auto' and config.is_configured():
         from .routing import remote_readiness
@@ -485,6 +499,55 @@ def mission(request, model, server_workspace, permissions, context_tokens, host,
             raise click.ClickException("La mission distante ne s'est pas terminée avec succès.")
     finally:
         client.close()
+
+
+def _preview_mission(request, model, server_workspace, permissions, context_tokens, mode, workspace, input_files):
+    from urllib.parse import urlsplit
+
+    from .bridge import Bridge
+    from .core.security import is_forbidden
+    from .local_mission import workspace_target
+
+    workspace = workspace.resolve()
+    configured = config.is_configured()
+    hosts = ('remote', 'local') if mode == 'auto' and configured else ('local',) if mode == 'auto' else (mode,)
+    routes = []
+    for candidate in hosts:
+        remote = candidate == 'remote'
+        route = {
+            'host': candidate,
+            'permissions': permissions or config.get('default_permissions', 'AUTONOMOUS' if remote else 'SAFE'),
+            'context_tokens': context_tokens if remote else (context_tokens or 8192),
+            'input_transfer': 'upload_to_bridge' if remote else 'workspace_read',
+            'result_directory': str(workspace),
+        }
+        if remote:
+            hostname = urlsplit(config.resolve_server_url()).hostname
+            route['hostname'] = hostname
+            route['server_workspace'] = (
+                str(workspace) if server_workspace is None and hostname in ('localhost', '127.0.0.1', '::1')
+                else server_workspace
+            )
+        try:
+            if remote:
+                paths = Bridge.reference_paths(request, input_files)
+            else:
+                if not workspace.is_dir() or is_forbidden(workspace):
+                    raise ValueError('Workspace invalide ou système')
+                paths = [workspace_target(workspace, str(path.resolve())) for path in input_files]
+            route['inputs'] = [{'path': str(path), 'size': path.stat().st_size} for path in paths]
+            route['inputs_valid'] = True
+        except (OSError, ValueError) as exc:
+            route.update(inputs=[], inputs_valid=False, error=str(exc))
+        routes.append(route)
+    return {
+        'schema': 'jobia.mission-preview.v1',
+        'mode': mode,
+        'remote_configured': configured,
+        'readiness_checked': False,
+        'model_requested': model or None,
+        'routes': routes,
+    }
 
 
 @main.command(name="clear")

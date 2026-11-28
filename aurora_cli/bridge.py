@@ -476,7 +476,8 @@ class Bridge:
 
     # --- Missions ---
 
-    def prepare_references(self, request: str, input_files=()) -> list[dict]:
+    @staticmethod
+    def reference_paths(request: str, input_files=()) -> list[Path]:
         files = [Path(p).expanduser().resolve() for p in input_files]
         if re.search(r'\b3d\b',request,re.I):
             from .core.request_spec import parse_creation_request
@@ -485,13 +486,17 @@ class Bridge:
                 files.append(image)
         if len(files)>8:
             raise ValueError('Au maximum huit références par mission')
-        references=[]
         for path in files:
             if path.name == '.env' or path.name.startswith('.env.') or any(
                     part in {'.ssh','.secrets','.git'} for part in path.parts):
                 raise ValueError('Fichier privé/protégé refusé comme référence')
             if not path.is_file() or not 0 < path.stat().st_size <= 20*1024*1024:
                 raise ValueError('Référence locale absente/vide ou supérieure à 20 Mo : '+str(path))
+        return files
+
+    def prepare_references(self, request: str, input_files=()) -> list[dict]:
+        references=[]
+        for path in self.reference_paths(request, input_files):
             data = path.read_bytes()
             digest = hashlib.sha256(data).hexdigest()
             result = self.post('/api/cli/inputs', {'filename':path.name, 'size':len(data), 'sha256':digest,
